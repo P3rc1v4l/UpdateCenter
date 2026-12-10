@@ -2,6 +2,22 @@
 
 Alle relevanten Änderungen an Update Center (bis v1.2.0 „ALERION Update“). Format nach *Keep a Changelog*, Versionierung nach SemVer.
 
+## [1.7.0] - 2026-12-10
+### Changed
+- **Neues Design „Newcas“** (gemeinsam mit Cassidor): ruhige Flächen statt Glas, ein Akzent (Petrol) für Fokus,
+  Auswahl und Fortschritt, Farbe nur noch für Zustände (Grün = gut, Gelb = Achtung, Rot = kritisch).
+  Keine Verläufe und kein Leuchten mehr, Schatten nur bei schwebenden Teilen (Dialoge, Leisten, Menüs),
+  drei Eckenradien, Abschnittstitel ohne Großbuchstaben.
+- **Hell und dunkel**: Einstellungen → Darstellung → Erscheinungsbild („Wie Windows“, „Hell“, „Dunkel“).
+  Alle Farben liegen als Tokens in `src/theme.json`; Text erreicht in beiden Modi mindestens 4,9 : 1 Kontrast.
+- Hauptknopf in Tinte statt Farbverlauf, Schalter, Haken, Auswahllisten, Dialoge und Hinweise im neuen Stil.
+- Die Wahl der Akzentfarbe entfällt (ein Signal für alle).
+- Bewegung nur noch, wo sie etwas erklärt; mit ausgeschalteten Windows-Animationen öffnen Dialoge ohne Animation
+  und die Aktivitätspunkte pulsieren nicht.
+
+### Fixed
+- Aufräumen: Der Papierkorb zeigte bei Dateien über 2 GB eine negative Größe.
+
 ## [1.6.0] - 2026-10-26
 ### Security (Prüfung durch ein Review-Team)
 - **Selbst-Update kann die App nicht mehr beschädigen**: Pakete werden im geschützten Programmordner entpackt

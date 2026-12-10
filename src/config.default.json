@@ -25,6 +25,7 @@
   "PriorityOverrides": {},
   "Appearance": {
     "Accent": "Blue",
+    "Theme": "System",
     "Scale": 100,
     "StartPage": "Overview"
   },

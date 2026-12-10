@@ -1,6 +1,6 @@
 # Update Center
 
-> Programme, Treiber und Windows aktuell halten – alles auf einmal oder gezielt. · v1.6.0
+> Programme, Treiber und Windows aktuell halten – alles auf einmal oder gezielt. · v1.7.0
 
 Update Center ist ein Update-Tool für Windows 10/11. Es bündelt **winget-Programme** (inkl. Stream Deck,
 OBS, Launcher …), **Chocolatey**, **Microsoft Store**, **Windows Update + Microsoft Update**,
@@ -48,7 +48,7 @@ Voraussetzung: Windows 10 (1809+) oder 11 mit winget (App Installer, ab Werk vor
 | Komfort | Mit Windows starten, Testbenachrichtigung, App-Update per Knopf, Zeitwähler, Speichern mit Bestätigung |
 | Verlauf | Alle Berichte in der App (sortierbar, volle Texte, markier- und kopierbar) + als HTML, Logs 60 Tage |
 | Übersicht | Schnellaktionen, laufende Aufgaben mit Fortschritt (Abbrechen/Pausieren, Live-Protokoll), Status jedes Moduls, letzte Läufe |
-| Bedienung | Rechtsklick-Menüs überall, Tastenkürzel (Strg+1–8, Strg+F, F5), Akzentfarbe, Größe und Startseite wählbar |
+| Bedienung | Rechtsklick-Menüs überall, Tastenkürzel (Strg+1–8, Strg+F, F5), hell oder dunkel (oder wie Windows), Größe und Startseite wählbar |
 | Treiber | Sicherung vor jedem Grafiktreiber-Update, NVIDIA Game Ready oder Studio |
 | Schutz der App | Code-Signing-fähig (signierter Katalog, Updates nur mit gleichem Zertifikat), Wiederherstellungspunkt, signaturgeprüfte Treiber, geschützte Ordner, Spiele-Schutz, Abbrechen jederzeit – siehe [SECURITY.md](SECURITY.md) |
 | Sprachen | Deutsch / Englisch |

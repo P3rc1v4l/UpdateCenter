@@ -39,6 +39,25 @@ namespace Alerion
         }
     }
 
+    // Newcas colour tokens (theme.json). Rows get token names ("Gut", "Leise") and keep the colour
+    // of the current theme; Gui.ps1 calls Set() on start and on every theme change.
+    public static class Tokens
+    {
+        static System.Collections.Generic.Dictionary<string, string> map = new System.Collections.Generic.Dictionary<string, string>();
+        public static void Set(System.Collections.IDictionary values)
+        {
+            var m = new System.Collections.Generic.Dictionary<string, string>();
+            foreach (System.Collections.DictionaryEntry e in values) m[e.Key.ToString()] = e.Value == null ? null : e.Value.ToString();
+            map = m;
+        }
+        public static string Resolve(string value)
+        {
+            string hex;
+            if (value != null && map.TryGetValue(value, out hex)) return hex;
+            return value;
+        }
+    }
+
     // Generic row for the Programs / Cleanup / Security lists.
     public class ListRow : INotifyPropertyChanged
     {
@@ -54,9 +73,9 @@ namespace Alerion
         string right; public string Right { get { return right; } set { right = value; Raise("Right"); } }   // size / version / elapsed
         public double SortValue { get; set; }      // numeric sort (e.g. size)
         string badge; public string Badge { get { return badge; } set { badge = value; Raise("Badge"); } }
-        string badgeBrush; public string BadgeBrush { get { return badgeBrush; } set { badgeBrush = value; Raise("BadgeBrush"); } }
+        string badgeBrush; public string BadgeBrush { get { return badgeBrush; } set { badgeBrush = Tokens.Resolve(value); Raise("BadgeBrush"); } }
         public string Glyph { get; set; }
-        public string GlyphBrush { get; set; }
+        string glyphBrush; public string GlyphBrush { get { return glyphBrush; } set { glyphBrush = Tokens.Resolve(value); } }
         bool locked; public bool Locked { get { return locked; } set { locked = value; Raise("Locked"); } }   // protected / unavailable
         string actionText; public string ActionText { get { return actionText; } set { actionText = value; Raise("ActionText"); } }
         public string Uri { get; set; }
@@ -71,7 +90,7 @@ namespace Alerion
         bool selected; public bool Selected { get { return selected; } set { if (selected != value) { selected = value; Raise("Selected"); } } }
         string detail; public string Detail { get { return detail; } set { detail = value; Raise("Detail"); } }
         string state; public string State { get { return state; } set { state = value; Raise("State"); } }
-        string stateBrush; public string StateBrush { get { return stateBrush; } set { stateBrush = value; Raise("StateBrush"); } }
+        string stateBrush; public string StateBrush { get { return stateBrush; } set { stateBrush = Tokens.Resolve(value); Raise("StateBrush"); } }
         bool busy; public bool Busy { get { return busy; } set { busy = value; Raise("Busy"); } }
     }
 
@@ -90,7 +109,7 @@ namespace Alerion
         public string Status { get; set; }
         public string Priority { get; set; }
         public string PriorityLabel { get; set; }
-        public string PriorityBrush { get; set; }
+        string priorityBrush; public string PriorityBrush { get { return priorityBrush; } set { priorityBrush = Tokens.Resolve(value); Raise("PriorityBrush"); } }
         public bool IsCheck { get; set; }
         public bool ManualOnly { get; set; }    // BIOS, vendor windows: only when the user picks it
         string actionText; public string ActionText { get { return actionText; } set { actionText = value; Raise("ActionText"); } }   // e.g. "Reinstall"
@@ -114,6 +133,6 @@ namespace Alerion
         bool selected; public bool Selected { get { return selected; } set { if (selected != value) { selected = value; Raise("Selected"); } } }
         string state; public string State { get { return state; } set { state = value; Raise("State"); } }
         string stateText; public string StateText { get { return stateText; } set { stateText = value; Raise("StateText"); } }
-        string stateBrush; public string StateBrush { get { return stateBrush; } set { stateBrush = value; Raise("StateBrush"); } }
+        string stateBrush; public string StateBrush { get { return stateBrush; } set { stateBrush = Tokens.Resolve(value); Raise("StateBrush"); } }
     }
 }

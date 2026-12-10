@@ -206,6 +206,7 @@ function Test-Config {
     if ($Config.RunningApps -notin @('Ask', 'Close', 'Skip')) { $errors.Add("RunningApps must be Ask, Close or Skip") }
     if ($Config.CleanupSchedule -notin @('Off', 'Weekly', 'Monthly')) { $errors.Add("CleanupSchedule must be Off, Weekly or Monthly") }
     if ($Config.Appearance.Accent -notin @('Blue', 'Violet', 'Green', 'Orange', 'Pink', 'Teal')) { $errors.Add("Appearance.Accent invalid") }
+    if ($Config.Appearance.PSObject.Properties['Theme'] -and $Config.Appearance.Theme -notin @('System', 'Light', 'Dark')) { $errors.Add("Appearance.Theme must be System, Light or Dark") }
     if ([int]$Config.Appearance.Scale -notin @(90, 100, 110, 125)) { $errors.Add("Appearance.Scale must be 90, 100, 110 or 125") }
     if ($Config.Appearance.StartPage -notin @('Overview', 'Updates', 'Programs', 'Startup', 'Cleanup', 'Security', 'History')) { $errors.Add("Appearance.StartPage invalid") }
     foreach ($p in @($Config.PriorityOverrides.PSObject.Properties)) {

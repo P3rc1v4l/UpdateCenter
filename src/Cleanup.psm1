@@ -311,7 +311,13 @@ function Get-RecycleBinInfo {
     try {
         $ns = (New-Object -ComObject Shell.Application).Namespace(0xA)
         if ($ns) {
-            foreach ($i in @($ns.Items())) { $count++; try { $size += [long]$i.Size } catch { } }
+            foreach ($i in @($ns.Items())) {
+                $count++
+                # FolderItem.Size is a 32-bit value: files over 2 GB come back negative. System.Size is 64-bit.
+                try { $s = [long]$i.ExtendedProperty('System.Size') } catch { $s = 0 }
+                if ($s -le 0) { try { $s = [long]$i.Size; if ($s -lt 0) { $s += 4294967296 } } catch { $s = 0 } }
+                $size += $s
+            }
         }
     } catch { }
     [pscustomobject]@{ Size = $size; Count = $count }

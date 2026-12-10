@@ -44,7 +44,7 @@ trap {
 
 # ------------------------------------------------------------------ preflight: never start replacing files from an incomplete package
 foreach ($r in @('VERSION', 'Install.ps1', 'src\Common.psm1', 'src\Providers.psm1', 'src\UpdateEngine.ps1', 'src\Gui.ps1', 'src\Gui.xaml', 'src\GuiModel.cs',
-                 'src\Scheduler.psm1', 'src\Report.psm1', 'src\i18n.json', 'src\config.default.json', 'assets\icon.ico')) {
+                 'src\Scheduler.psm1', 'src\Report.psm1', 'src\i18n.json', 'src\theme.json', 'src\config.default.json', 'assets\icon.ico')) {
     $p = Join-Path $here $r
     if (-not (Test-Path $p -PathType Leaf) -or (Get-Item $p).Length -eq 0) {
         Write-InstallLog "ABORT: package incomplete ($r) - nothing was changed"

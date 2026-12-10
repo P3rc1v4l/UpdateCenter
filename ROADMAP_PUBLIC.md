@@ -6,7 +6,6 @@
 ---
 
 ## 🚀 Coming Soon
-- Helles Design passend zu Windows
 - Signierte Releases (kein SmartScreen-Hinweis mehr)
 - Scoop- und PowerShell-Modul-Updates
 
@@ -16,10 +15,10 @@
 - Export/Import der Einstellungen
 
 ## ✅ Recently Shipped
+- v1.7.0: Neues ruhiges Design, hell und dunkel (oder wie Windows)
 - v1.6.0: ASUS-Treiber automatisch, Scans mit Live-Protokoll
-- v1.6.0: Neue Übersicht, Rechtsklick-Menüs, Akzentfarbe & Größe
+- v1.6.0: Neue Übersicht, Rechtsklick-Menüs
 - v1.5.1: App-Update zuverlässig, Verlauf kopierbar
-- v1.5.0: Autostart-Manager, Live-Fortschritt mit Abbrechen/Pausieren
 
 ---
 <!--

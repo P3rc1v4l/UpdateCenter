@@ -103,44 +103,62 @@ if (Test-Path $paths.LogoPath) { $ui.Logo.Source = Get-ImageNoLock $paths.LogoPa
 if (Test-Path $largeLogo) { $ui.HeroLogo.Source = Get-ImageNoLock $largeLogo }
 
 $brushConverter = New-Object System.Windows.Media.BrushConverter
-function Get-Brush { param([string]$Hex) $brushConverter.ConvertFromString($Hex) }
 
-# ------------------------------------------------------------------ appearance (accent colour, size)
-$accentPalettes = [ordered]@{
-    Blue   = @('#22D3EE', '#2F86FF', '#3D5CFF'); Violet = @('#C084FC', '#8B5CF6', '#6D28D9'); Green = @('#34D399', '#10B981', '#059669')
-    Orange = @('#FBBF24', '#F59E0B', '#EA580C'); Pink   = @('#F472B6', '#EC4899', '#DB2777'); Teal  = @('#2DD4BF', '#14B8A6', '#0D9488')
+# ------------------------------------------------------------------ appearance: Newcas tokens (light / dark), size
+# Colour values live only in theme.json. Code and XAML name tokens (Tinte, Leise, Signal, Gut, Achtung, Kritisch ...).
+$themeTokens = Get-Content (Join-Path $src 'theme.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+$script:tokens = @{}
+$script:themeChoice = ''
+function Get-SystemTheme {
+    try { $v = Get-ItemPropertyValue 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize' 'AppsUseLightTheme' -ErrorAction Stop; if ([int]$v -eq 0) { return 'Dark' } } catch { }
+    return 'Light'
 }
-function New-AccentBrush { param([string[]]$Stops, [double]$Lighten = 0)
-    $b = New-Object System.Windows.Media.LinearGradientBrush; $b.StartPoint = '0,0'; $b.EndPoint = '1,0'
-    $offsets = @(0, 0.55, 1)
-    for ($i = 0; $i -lt 3; $i++) {
-        $c = [System.Windows.Media.ColorConverter]::ConvertFromString($Stops[$i])
-        if ($Lighten) { $c = [System.Windows.Media.Color]::FromRgb([byte]($c.R + (255 - $c.R) * $Lighten), [byte]($c.G + (255 - $c.G) * $Lighten), [byte]($c.B + (255 - $c.B) * $Lighten)) }
-        $b.GradientStops.Add((New-Object System.Windows.Media.GradientStop($c, $offsets[$i])))
+function Set-Theme { param([string]$Theme)
+    <# Writes the token brushes into the window resources; every {DynamicResource Token} follows at once. #>
+    $script:themeChoice = if ($Theme -in 'Light', 'Dark') { $Theme } else { 'System' }
+    $name = if ($script:themeChoice -eq 'System') { Get-SystemTheme } else { $script:themeChoice }
+    $map = @{}
+    foreach ($p in $themeTokens.$name.PSObject.Properties) {
+        $map[$p.Name] = [string]$p.Value
+        $b = New-Object System.Windows.Media.SolidColorBrush([System.Windows.Media.ColorConverter]::ConvertFromString([string]$p.Value)); $b.Freeze()
+        $window.Resources[$p.Name] = [System.Windows.Media.Brush]$b   # [Brush] cast: no PSObject wrapper
     }
-    $b.Freeze(); return $b
+    $script:tokens = $map
+    [Alerion.Tokens]::Set($map)   # rows resolve token names (StateBrush = 'Gut') to the current colour
 }
-function Set-Appearance { param([string]$Accent, [int]$Scale)
-    $stops = if ($accentPalettes.Contains($Accent)) { $accentPalettes[$Accent] } else { $accentPalettes['Blue'] }
-    # [Brush] cast: PowerShell would otherwise store a PSObject wrapper that WPF rejects as a brush.
-    $window.Resources['Accent'] = [System.Windows.Media.Brush](New-AccentBrush $stops)
-    $window.Resources['AccentHover'] = [System.Windows.Media.Brush](New-AccentBrush $stops 0.15)
+function Get-TokenColor { param([string]$Name) if ($script:tokens.ContainsKey($Name)) { return $script:tokens[$Name] }; return $Name }
+function Get-Brush { param([string]$Name)
+    if ($script:tokens.ContainsKey($Name)) { return $window.Resources[$Name] }
+    return $brushConverter.ConvertFromString($Name)   # named colours such as Transparent
+}
+function Set-Appearance { param([int]$Scale)
     $s = [Math]::Max(0.8, [Math]::Min(1.4, $Scale / 100.0))
     $ui.Root.LayoutTransform = New-Object System.Windows.Media.ScaleTransform($s, $s)
     $window.MinWidth = 1000 * $s; $window.MinHeight = 640 * $s
     if ($window.Width -lt $window.MinWidth) { $window.Width = $window.MinWidth }
     if ($window.Height -lt $window.MinHeight) { $window.Height = $window.MinHeight }
-    $window.Resources['AccentSolid'] = [System.Windows.Media.Brush](New-Object System.Windows.Media.SolidColorBrush([System.Windows.Media.ColorConverter]::ConvertFromString($stops[1])))
 }
+function Test-Motion { <# Windows "Animation effects" off = reduced motion: no decorative animation. #> return [bool][System.Windows.SystemParameters]::ClientAreaAnimation }
+Set-Theme $(if ($devMode -and $env:UPDATECENTER_THEME) { $env:UPDATECENTER_THEME } else { [string]$config.Appearance.Theme })   # env: snapshots of both themes
+
+function Start-BusyPulse {
+    if (-not (Test-Motion)) { return }
+    foreach ($n in 'Updates', 'Programs', 'Startup', 'Cleanup', 'Security') {
+        $a = New-Object System.Windows.Media.Animation.DoubleAnimation(1, 0.3, [TimeSpan]::FromMilliseconds(700))
+        $a.AutoReverse = $true; $a.RepeatBehavior = [System.Windows.Media.Animation.RepeatBehavior]::Forever
+        $ui["Busy$n"].BeginAnimation([System.Windows.UIElement]::OpacityProperty, $a)
+    }
+}
+Start-BusyPulse
 
 # The window is opaque with its own rounded frame + shadow (Gui.xaml); no DWM glass any more.
 $window.Add_SourceInitialized({ [Alerion.WindowFix]::Attach((New-Object System.Windows.Interop.WindowInteropHelper $window).Handle) })
 
 # ------------------------------------------------------------------ state
-$prioColors  = @{ Critical = '#FF453A'; Important = '#FF9F0A'; Normal = '#3D7BFF'; Optional = '#8A93A1' }
+$prioColors  = @{ Critical = 'Kritisch'; Important = 'Achtung'; Normal = 'Signal'; Optional = 'Leise' }
 $prioRank    = @{ Critical = 0; Important = 1; Normal = 2; Optional = 3 }
-$stateColors = @{ Pending = '#8A93A1'; Running = '#6FA8FF'; Done = '#30D158'; Failed = '#FF6B61'; Skipped = '#8A93A1'; Current = '#30D158' }
-$statusColors = @{ Updated = '#30D158'; Failed = '#FF6B61'; Skipped = '#8A93A1'; Info = '#8A93A1'; Available = '#6FA8FF'; Triggered = '#6FA8FF' }
+$stateColors = @{ Pending = 'Leise'; Running = 'Signal'; Done = 'Gut'; Failed = 'Kritisch'; Skipped = 'Leise'; Current = 'Gut' }
+$statusColors = @{ Updated = 'Gut'; Failed = 'Kritisch'; Skipped = 'Leise'; Info = 'Leise'; Available = 'Signal'; Triggered = 'Signal' }
 $rows = New-Object 'System.Collections.ObjectModel.ObservableCollection[Alerion.UpdateRow]'
 $view = [System.Windows.Data.CollectionViewSource]::GetDefaultView($rows)
 $ui.UpdateList.ItemsSource = $rows
@@ -192,22 +210,20 @@ function Show-QueuedDialog { if ($script:dialogQueue.Count -and $ui.DialogLayer.
 
 function Show-Dialog {
     <# Modal card inside the window. Buttons: @{ Text; Kind = Primary|Secondary|Danger|Ghost; Action = {...} } #>
-    param([string]$Title, [string]$Text, [string]$Glyph = [string][char]0xE946, [string[]]$Colors = @('#22D3EE', '#2F6BFF'),
+    param([string]$Title, [string]$Text, [string]$Glyph = [string][char]0xE946, [string]$Tone = 'Signal',
           [object[]]$Buttons = @(), [System.Windows.UIElement[]]$Extra = @(), [switch]$Modal)
     # Never replace an open dialog (e.g. a confirmation) with one that arrives from a background result.
     if ($ui.DialogLayer.Visibility -eq 'Visible') {
-        $script:dialogQueue.Enqueue(@{ Title = $Title; Text = $Text; Glyph = $Glyph; Colors = $Colors; Buttons = $Buttons; Extra = $Extra; Modal = $Modal })
+        $script:dialogQueue.Enqueue(@{ Title = $Title; Text = $Text; Glyph = $Glyph; Tone = $Tone; Buttons = $Buttons; Extra = $Extra; Modal = $Modal })
         return
     }
     Close-Dialog
     $script:dialogModal = [bool]$Modal   # modal: no closing by Esc or by clicking the dim background
     $ui.DlgTitle.Text = $Title; $ui.DlgText.Text = $Text; $ui.DlgIcon.Text = $Glyph
     $ui.DlgText.Visibility = if ($Text) { 'Visible' } else { 'Collapsed' }
-    $g = New-Object System.Windows.Media.LinearGradientBrush
-    $g.StartPoint = '0,0'; $g.EndPoint = '1,1'
-    $g.GradientStops.Add((New-Object System.Windows.Media.GradientStop ([System.Windows.Media.ColorConverter]::ConvertFromString($Colors[0])), 0))
-    $g.GradientStops.Add((New-Object System.Windows.Media.GradientStop ([System.Windows.Media.ColorConverter]::ConvertFromString($Colors[-1])), 1))
-    $ui.DlgIconBg.Background = $g
+    # icon tile: the tone on its soft surface (Neutral = quiet grey)
+    $ui.DlgIconBg.Background = Get-Brush $(if ($Tone -eq 'Neutral') { 'Flaeche2' } else { $Tone + 'Weich' })
+    $ui.DlgIcon.Foreground = Get-Brush $(if ($Tone -eq 'Neutral') { 'Tinte2' } else { $Tone })
     foreach ($e in $Extra) { [void]$ui.DlgExtra.Children.Add($e) }
     $ui.DlgExtra.Visibility = if ($Extra.Count) { 'Visible' } else { 'Collapsed' }
     foreach ($b in $Buttons) {
@@ -222,6 +238,8 @@ function Show-Dialog {
     }
     $ui.DialogLayer.Visibility = 'Visible'
     # small "pop" animation
+    $ui.DialogCard.Opacity = 1
+    if (-not (Test-Motion)) { return }
     $ui.DialogCard.Opacity = 0
     $fade = New-Object System.Windows.Media.Animation.DoubleAnimation(0, 1, [TimeSpan]::FromMilliseconds(160))
     $pop = New-Object System.Windows.Media.Animation.DoubleAnimation(0.94, 1, [TimeSpan]::FromMilliseconds(220))
@@ -231,7 +249,7 @@ function Show-Dialog {
     $ui.DialogScale.BeginAnimation([System.Windows.Media.ScaleTransform]::ScaleYProperty, $pop)
 }
 
-function New-InfoLine { param([string]$Glyph, [string]$Text, [string]$Color = '#A3ABB8')
+function New-InfoLine { param([string]$Glyph, [string]$Text, [string]$Color = 'Tinte2')
     $sp = New-Object System.Windows.Controls.StackPanel; $sp.Orientation = 'Horizontal'; $sp.Margin = [System.Windows.Thickness]::new(0, 0, 0, 6)
     $g = New-Object System.Windows.Controls.TextBlock; $g.Text = $Glyph; $g.FontFamily = $window.FindResource('Icons'); $g.Foreground = Get-Brush $Color; $g.Margin = [System.Windows.Thickness]::new(0, 2, 10, 0)
     $t = New-Object System.Windows.Controls.TextBlock; $t.Text = $Text; $t.Foreground = Get-Brush $Color; $t.TextWrapping = 'Wrap'; $t.TextTrimming = 'None'; $t.MaxWidth = 380
@@ -257,12 +275,12 @@ function Get-EstimateText {
 function Start-RestartNow {
     if ($devMode) { return }
     Invoke-RestartNow -Seconds 15 -Message (T 'toast.restartNow')
-    Show-Dialog -Modal -Title (T 'dlg.restartingTitle') -Text (T 'dlg.restartingText') -Glyph ([string][char]0xE777) -Colors @('#FFB020', '#FF6A3D') -Buttons @(
+    Show-Dialog -Modal -Title (T 'dlg.restartingTitle') -Text (T 'dlg.restartingText') -Glyph ([string][char]0xE777) -Tone 'Achtung' -Buttons @(
         @{ Text = T 'dlg.cancelRestart'; Kind = 'Secondary'; Action = { & "$env:WINDIR\System32\shutdown.exe" /a; Update-RebootBanner } })
 }
 
 function Set-PlannedRestart { param([string]$Time)
-    if ($Time -notmatch '^([01]\d|2[0-3]):[0-5]\d$') { Show-Dialog -Title (T 'set.invalid' @($Time)) -Glyph ([string][char]0xE783) -Colors @('#FF6B6B', '#E0306E') -Buttons @(@{ Text = 'OK'; Kind = 'Secondary' }); return }
+    if ($Time -notmatch '^([01]\d|2[0-3]):[0-5]\d$') { Show-Dialog -Title (T 'set.invalid' @($Time)) -Glyph ([string][char]0xE783) -Tone 'Kritisch' -Buttons @(@{ Text = 'OK'; Kind = 'Secondary' }); return }
     $at = Get-NextTimeOfDay -Time $Time
     if (-not $devMode) { Register-RestartTask -At $at -Message (T 'toast.plannedRebootNow') }
     Update-RebootBanner
@@ -272,8 +290,8 @@ function Set-PlannedRestart { param([string]$Time)
 function Show-RestartDialog { param($Plan)
     $extra = @(New-InfoLine ([string][char]0xE916) (Get-EstimateText))
     $planned = if ($devMode) { $null } else { Get-PlannedRestart }
-    if ($planned) { $extra += New-InfoLine ([string][char]0xE823) (T 'restart.plannedAt' @(Format-At $planned)) '#6FA8FF' }
-    if ($Plan -and $Plan.Mode -eq 'Auto') { $extra += New-InfoLine ([string][char]0xE7BA) (T 'restart.autoRunning') '#FFB340' }
+    if ($planned) { $extra += New-InfoLine ([string][char]0xE823) (T 'restart.plannedAt' @(Format-At $planned)) 'Signal' }
+    if ($Plan -and $Plan.Mode -eq 'Auto') { $extra += New-InfoLine ([string][char]0xE7BA) (T 'restart.autoRunning') 'Achtung' }
 
     # "restart at" row: time box + button
     $row = New-Object System.Windows.Controls.Grid; $row.Margin = [System.Windows.Thickness]::new(0, 10, 0, 0)
@@ -289,7 +307,7 @@ function Show-RestartDialog { param($Plan)
     if ($Plan -and $Plan.Mode -eq 'Auto') { $buttons += @{ Text = T 'dlg.cancelRestart'; Kind = 'Danger'; Action = { & "$env:WINDIR\System32\shutdown.exe" /a } } }
     if ($planned) { $buttons += @{ Text = T 'dlg.cancelPlanned'; Kind = 'Danger'; Action = { Unregister-RestartTask; Update-RebootBanner } } }
     $buttons += @{ Text = T 'dlg.later'; Kind = 'Ghost' }
-    Show-Dialog -Title (T 'dlg.restartTitle') -Text (T 'dlg.restartText') -Glyph ([string][char]0xE777) -Colors @('#FFB020', '#FF6A3D') -Buttons $buttons -Extra $extra
+    Show-Dialog -Title (T 'dlg.restartTitle') -Text (T 'dlg.restartText') -Glyph ([string][char]0xE777) -Tone 'Achtung' -Buttons $buttons -Extra $extra
 }
 
 function Update-RebootBanner {
@@ -307,20 +325,20 @@ function Set-Texts {
     $ui.TxtNavPrograms.Text = T 'nav.programs'; $ui.TxtNavCleanup.Text = T 'nav.cleanup'; $ui.TxtNavSecurity.Text = T 'nav.security'; $ui.TxtNavStartup.Text = T 'startup.title'
     $ui.TxtStartupTitle.Text = T 'startup.title'; $ui.TxtStartupSub.Text = T 'startup.subtitle'; $ui.TxtStartSearchHint.Text = T 'pg.search'; $ui.BtnStartRefresh.Content = T 'startup.refresh'
     $ui.SegStartAll.Content = T 'startup.seg.standard'; $ui.SegStartOn.Content = T 'startup.seg.advanced'; $ui.SegStartOff.Content = T 'startup.seg.off'; $ui.BtnStartAdd.Content = T 'startup.add.button'
-    $ui.LblActivities.Text = (T 'act.title').ToUpper(); $window.Resources['OpenText'] = T 'act.open'; $window.Resources['LogText'] = T 'sec.showLogShort'; $window.Resources['CancelText'] = T 'prog.cancel'
+    $ui.LblActivities.Text = (T 'act.title'); $window.Resources['OpenText'] = T 'act.open'; $window.Resources['LogText'] = T 'sec.showLogShort'; $window.Resources['CancelText'] = T 'prog.cancel'
     $ui.BtnCleanupCancel.Content = T 'prog.cancel'
     foreach ($m in 'Programs', 'Startup', 'Cleanup', 'Security') { $ui["LblMod$m"].Text = $(if ($m -eq 'Startup') { T 'startup.title' } else { T ('nav.' + $m.ToLower()) }) }
     $ui.TxtQaScan.Text = T 'ov.qa.scan'; $ui.TxtQaQuick.Text = T 'ov.qa.quick'; $ui.TxtQaClean.Text = T 'ov.qa.clean'; $ui.TxtQaHistory.Text = T 'ov.qa.history'
-    $ui.LblRecent.Text = (T 'ov.recent').ToUpper(); $ui.BtnRecentAll.Content = T 'ov.recentAll'
-    $ui.LblLook.Text = (T 'set.look').ToUpper(); $ui.LblAccent.Text = T 'set.accent'; $ui.LblScale.Text = T 'set.scale'; $ui.TxtScaleHint.Text = T 'set.scaleHint'; $ui.LblStartPage.Text = T 'set.startPage'
+    $ui.LblRecent.Text = (T 'ov.recent'); $ui.BtnRecentAll.Content = T 'ov.recentAll'
+    $ui.LblLook.Text = (T 'set.look'); $ui.LblTheme.Text = T 'set.theme'; $ui.LblScale.Text = T 'set.scale'; $ui.TxtScaleHint.Text = T 'set.scaleHint'; $ui.LblStartPage.Text = T 'set.startPage'
     $ui.ChkTray.Content = T 'set.tray'; $ui.LblRunning.Text = T 'set.running'; $ui.TxtRunningHint.Text = T 'set.runningHint'
-    $ui.LblDrivers.Text = (T 'set.driversSection').ToUpper(); $ui.LblNvidia.Text = T 'set.nvidia'; $ui.TxtNvidiaHint.Text = T 'set.nvidiaHint'
+    $ui.LblDrivers.Text = (T 'set.driversSection'); $ui.LblNvidia.Text = T 'set.nvidia'; $ui.TxtNvidiaHint.Text = T 'set.nvidiaHint'
     $ui.ChkBackupDrivers.Content = T 'set.backupDrivers'; $ui.LblCleanSched.Text = T 'set.cleanSched'; $ui.TxtCleanSchedHint.Text = T 'set.cleanSchedHint'
     $ui.TxtProgramsTitle.Text = T 'nav.programs'; $ui.TxtProgSearchHint.Text = T 'pg.search'; $ui.SegProgAll.Content = T 'pg.segAll'; $ui.SegProgProtected.Content = T 'pg.segProtected'
     $ui.BtnProgRefresh.Content = T 'pg.refresh'; $ui.TxtProgramsSub.Text = T 'pg.subIntro'
     $ui.CmbProgSort.Items.Clear(); foreach ($s in 'name', 'size', 'date') { [void]$ui.CmbProgSort.Items.Add((New-ComboItem $s (T "pg.sort.$s"))) }; $ui.CmbProgSort.SelectedIndex = 0
     $ui.TxtCleanupTitle.Text = T 'nav.cleanup'; $ui.TxtCleanupSub.Text = T 'cl.sub'; $ui.BtnCleanupScan.Content = T 'cl.scan'
-    $ui.TxtSecurityTitle.Text = T 'nav.security'; $ui.BtnSecRefresh.Content = T 'sec.refresh'; $ui.LblSecScans.Text = (T 'pg.secScans').ToUpper(); $ui.LblSecStatus.Text = (T 'pg.secStatus').ToUpper(); $ui.LblSecThreats.Text = (T 'sec.history').ToUpper()
+    $ui.TxtSecurityTitle.Text = T 'nav.security'; $ui.BtnSecRefresh.Content = T 'sec.refresh'; $ui.LblSecScans.Text = (T 'pg.secScans'); $ui.LblSecStatus.Text = (T 'pg.secStatus'); $ui.LblSecThreats.Text = (T 'sec.history')
     Set-ScanTexts
     $ui.TxtNavSettings.Text = T 'nav.settings'; $ui.TxtSidebarSub.Text = T 'app.subtitle'; $ui.TxtVersion.Text = T 'app.version' @($version)
     $ui.BtnClose.ToolTip = T 'win.close'; $ui.BtnMin.ToolTip = T 'win.minimize'; $ui.BtnMax.ToolTip = T 'win.maximize'
@@ -338,16 +356,16 @@ function Set-Texts {
     $ui.ColTo.Header = T 'rep.colTo'; $ui.ColStatus.Header = T 'rep.colStatus'; $ui.ColNote.Header = T 'rep.colNote'
     $ui.TxtSettingsTitle.Text = T 'nav.settings'
     $ui.LblCheck.Text = T 'set.check'; $ui.TxtCheckHint.Text = T 'set.checkHint'
-    $ui.LblAuto.Text = (T 'set.auto').ToUpper(); $ui.LblSchType.Text = T 'set.scheduleType'; $ui.LblDay.Text = T 'set.day'; $ui.LblDom.Text = T 'set.dayOfMonth'
+    $ui.LblAuto.Text = (T 'set.auto'); $ui.LblSchType.Text = T 'set.scheduleType'; $ui.LblDay.Text = T 'set.day'; $ui.LblDom.Text = T 'set.dayOfMonth'
     $ui.LblTime.Text = T 'set.time'; $ui.LblAction.Text = T 'set.action'; $ui.RbActInstall.Content = T 'set.act.Install'; $ui.RbActNotify.Content = T 'set.act.Notify'
     $ui.LblAutoPrio.Text = T 'set.autoPrio'
     foreach ($p in 'Critical', 'Important', 'Normal', 'Optional') { $ui["ChkPrio$p"].Content = T "prio.$p" }
     $ui.ChkWake.Content = T 'set.wake'
-    $ui.LblRestartSection.Text = (T 'set.restartSection').ToUpper(); $ui.LblReboot.Text = T 'set.reboot'; $ui.LblRebootTime.Text = T 'set.rebootTime'
-    $ui.LblBehavior.Text = (T 'set.behavior').ToUpper(); $ui.LblMode2.Text = T 'set.mode'; $ui.RbVisible.Content = T 'set.mode.Visible'; $ui.RbSilent.Content = T 'set.mode.Silent'
+    $ui.LblRestartSection.Text = (T 'set.restartSection'); $ui.LblReboot.Text = T 'set.reboot'; $ui.LblRebootTime.Text = T 'set.rebootTime'
+    $ui.LblBehavior.Text = (T 'set.behavior'); $ui.LblMode2.Text = T 'set.mode'; $ui.RbVisible.Content = T 'set.mode.Visible'; $ui.RbSilent.Content = T 'set.mode.Silent'
     $ui.ChkParallel.Content = T 'set.parallel'; $ui.ChkRestore.Content = T 'set.restore'; $ui.LblLang.Text = T 'set.language'
-    $ui.LblSources.Text = (T 'set.sources').ToUpper(); $ui.LblExcl.Text = (T 'set.exclusions').ToUpper(); $ui.TxtExclHint.Text = T 'set.exclHint'; $ui.BtnExclAdd.Content = T 'set.exclAdd'
-    $ui.LblSelf.Text = (T 'set.selfTitle').ToUpper(); $ui.ChkSelf.Content = T 'set.selfUpdate'; $ui.LblRepo.Text = T 'set.selfRepo'
+    $ui.LblSources.Text = (T 'set.sources'); $ui.LblExcl.Text = (T 'set.exclusions'); $ui.TxtExclHint.Text = T 'set.exclHint'; $ui.BtnExclAdd.Content = T 'set.exclAdd'
+    $ui.LblSelf.Text = (T 'set.selfTitle'); $ui.ChkSelf.Content = T 'set.selfUpdate'; $ui.LblRepo.Text = T 'set.selfRepo'
     $ui.ChkAutostart.Content = T 'set.autostart'; $ui.LblNotify.Text = T 'set.notify'; $ui.TxtNotifyHint.Text = T 'set.notifyHint'; $ui.BtnTestToast.Content = T 'set.testToast'
     $ui.LblAppVersion.Text = T 'set.appVersion' @($version); $ui.TxtAppUpdateStatus.Text = T 'set.appCheckHint'; $ui.BtnCheckAppUpdate.Content = T 'set.checkUpdate'
     $ui.BtnSave.Content = T 'set.save'; $ui.BtnDiscard.Content = T 'set.discard'
@@ -361,13 +379,7 @@ function Set-Texts {
     $ui.CmbReboot.Items.Clear(); foreach ($s in 'Prompt', 'Auto', 'Scheduled', 'Never') { [void]$ui.CmbReboot.Items.Add((New-ComboItem $s (T "set.reboot.$s"))) }
     $ui.CmbScale.Items.Clear(); foreach ($s in 90, 100, 110, 125) { [void]$ui.CmbScale.Items.Add((New-ComboItem $s (T "set.scale.$s"))) }
     $ui.CmbStartPage.Items.Clear(); foreach ($s in 'Overview', 'Updates', 'Programs', 'Startup', 'Cleanup', 'Security', 'History') { [void]$ui.CmbStartPage.Items.Add((New-ComboItem $s $(if ($s -eq 'Startup') { T 'startup.title' } else { T ('nav.' + $s.ToLower()) }))) }
-    $ui.AccentPanel.Children.Clear()
-    foreach ($k in $accentPalettes.Keys) {
-        $b = New-Object System.Windows.Controls.RadioButton; $b.GroupName = 'accent'; $b.Tag = $k; $b.ToolTip = T "set.accent.$k"
-        $b.Style = $window.FindResource('Swatch'); $b.Background = [System.Windows.Media.Brush](New-AccentBrush $accentPalettes[$k])
-        $b.Add_Checked({ param($s) if (-not $script:loading) { Set-Appearance ([string]$s.Tag) ([int]$ui.CmbScale.SelectedItem.Tag); Register-Change } })
-        [void]$ui.AccentPanel.Children.Add($b)
-    }
+    $ui.CmbTheme.Items.Clear(); foreach ($s in 'System', 'Light', 'Dark') { [void]$ui.CmbTheme.Items.Add((New-ComboItem $s (T "set.theme.$s"))) }
     $ui.CmbRunning.Items.Clear(); foreach ($s in 'Ask', 'Close', 'Skip') { [void]$ui.CmbRunning.Items.Add((New-ComboItem $s (T "set.running.$s"))) }
     $ui.CmbNvidia.Items.Clear(); foreach ($s in 'GameReady', 'Studio') { [void]$ui.CmbNvidia.Items.Add((New-ComboItem $s (T "set.nvidia.$s"))) }
     $ui.CmbCleanSched.Items.Clear(); foreach ($s in 'Off', 'Weekly', 'Monthly') { [void]$ui.CmbCleanSched.Items.Add((New-ComboItem $s (T "set.cleanSched.$s"))) }
@@ -385,7 +397,7 @@ function Initialize-Controls {
         $row.Style = $window.FindResource($(if ($k -eq $last) { 'RowLast' } else { 'Row' }))
         $cb = New-Object System.Windows.Controls.CheckBox
         $cb.Style = $window.FindResource('Toggle')
-        if ($k -in 'WingetIncludeUnknown', 'WindowsUpdateDrivers', 'MicrosoftUpdate') { $row.Padding = [System.Windows.Thickness]::new(42, 11, 18, 11); $cb.Foreground = Get-Brush '#B8C0CC' }
+        if ($k -in 'WingetIncludeUnknown', 'WindowsUpdateDrivers', 'MicrosoftUpdate') { $row.Padding = [System.Windows.Thickness]::new(42, 11, 18, 11); $cb.Foreground = Get-Brush 'Tinte2' }
         $row.Child = $cb
         $sourceBoxes[$k] = $cb; $sourceRows[$k] = $row; [void]$ui.SourcePanel.Children.Add($row)
         $cb.Add_Click({ Register-Change })
@@ -414,9 +426,10 @@ function Show-Config {
     foreach ($k in $sourceKeys) { $sourceBoxes[$k].IsChecked = [bool]$config.Sources.$k }
     $ui.ChkSelf.IsChecked = [bool]$config.SelfUpdate.Enabled; $ui.TxtRepo.Text = $config.SelfUpdate.Repo
     $ui.ChkAutostart.IsChecked = [bool]$config.StartWithWindows
-    foreach ($b in $ui.AccentPanel.Children) { $b.IsChecked = ([string]$b.Tag -eq [string]$config.Appearance.Accent) }
+    Select-ComboTag $ui.CmbTheme $(if ($config.Appearance.Theme) { [string]$config.Appearance.Theme } else { 'System' })
+    if ([string]$ui.CmbTheme.SelectedItem.Tag -ne $script:themeChoice -and -not ($devMode -and $env:UPDATECENTER_THEME)) { Set-Theme ([string]$ui.CmbTheme.SelectedItem.Tag); Update-ThemeViews }
     Select-ComboTag $ui.CmbScale ([int]$config.Appearance.Scale); Select-ComboTag $ui.CmbStartPage $config.Appearance.StartPage
-    Set-Appearance ([string]$config.Appearance.Accent) ([int]$config.Appearance.Scale)
+    Set-Appearance ([int]$config.Appearance.Scale)
     $ui.ChkTray.IsChecked = [bool]$config.MinimizeToTray; $ui.ChkBackupDrivers.IsChecked = [bool]$config.BackupDrivers
     Select-ComboTag $ui.CmbRunning $config.RunningApps; Select-ComboTag $ui.CmbNvidia $config.NvidiaDriverType; Select-ComboTag $ui.CmbCleanSched $config.CleanupSchedule
     $ui.ExclChips.ItemsSource = @($config.ExcludedPackages)
@@ -440,15 +453,15 @@ function Add-TimePicker {
     $pop = New-Object System.Windows.Controls.Primitives.Popup
     $pop.PlacementTarget = $Box; $pop.Placement = 'Bottom'; $pop.StaysOpen = $false; $pop.AllowsTransparency = $true; $pop.PopupAnimation = 'Fade'
     $frame = New-Object System.Windows.Controls.Border
-    $frame.Background = Get-Brush '#22252D'; $frame.BorderBrush = Get-Brush '#24FFFFFF'; $frame.BorderThickness = [System.Windows.Thickness]::new(1)
+    $frame.Background = Get-Brush 'Flaeche'; $frame.BorderBrush = Get-Brush 'Linie'; $frame.BorderThickness = [System.Windows.Thickness]::new(1)
     $frame.CornerRadius = [System.Windows.CornerRadius]::new(14); $frame.Padding = [System.Windows.Thickness]::new(6); $frame.Margin = [System.Windows.Thickness]::new(0, 6, 8, 12)
     $shadow = New-Object System.Windows.Media.Effects.DropShadowEffect; $shadow.BlurRadius = 20; $shadow.ShadowDepth = 4; $shadow.Opacity = 0.45; $frame.Effect = $shadow
     $panel = New-Object System.Windows.Controls.StackPanel; $panel.Orientation = 'Horizontal'
     $state = @{ Box = $Box; Pop = $pop; Sync = $false; Hours = $null; Mins = $null }
     foreach ($part in 'Hours', 'Mins') {
         $lb = New-Object System.Windows.Controls.ListBox
-        $lb.Width = 62; $lb.Height = 216; $lb.Background = Get-Brush '#00000000'; $lb.BorderThickness = [System.Windows.Thickness]::new(0)
-        $lb.Foreground = Get-Brush '#D5DAE3'; $lb.ItemContainerStyle = $window.FindResource('TimeItem')
+        $lb.Width = 62; $lb.Height = 216; $lb.Background = Get-Brush 'Transparent'; $lb.BorderThickness = [System.Windows.Thickness]::new(0)
+        $lb.Foreground = Get-Brush 'Tinte2'; $lb.ItemContainerStyle = $window.FindResource('TimeItem')
         [System.Windows.Controls.ScrollViewer]::SetVerticalScrollBarVisibility($lb, 'Hidden')
         $count = if ($part -eq 'Hours') { 24 } else { 60 }
         for ($i = 0; $i -lt $count; $i++) { [void]$lb.Items.Add(('{0:00}' -f $i)) }
@@ -462,7 +475,7 @@ function Add-TimePicker {
         $state[$part] = $lb
         [void]$panel.Children.Add($lb)
         if ($part -eq 'Hours') {
-            $sep = New-Object System.Windows.Controls.TextBlock; $sep.Text = ':'; $sep.FontSize = 16; $sep.Foreground = Get-Brush '#6B7380'
+            $sep = New-Object System.Windows.Controls.TextBlock; $sep.Text = ':'; $sep.FontSize = 16; $sep.Foreground = Get-Brush 'Leise'
             $sep.VerticalAlignment = 'Center'; $sep.Margin = [System.Windows.Thickness]::new(2, 0, 2, 0); [void]$panel.Children.Add($sep)
         }
     }
@@ -529,9 +542,9 @@ function Show-AppToast {
     <# Small in-app notification at the top of the window (fades in and out). #>
     param([string]$Text, [ValidateSet('ok', 'error', 'info')][string]$Kind = 'ok')
     $ui.ToastText.Text = $Text
-    $map = @{ ok = @('#30D158', [string][char]0xE73E); error = @('#FF453A', [string][char]0xE711); info = @('#3D7BFF', [string][char]0xE946) }
+    $map = @{ ok = @('Gut', [string][char]0xE73E); error = @('Kritisch', [string][char]0xE711); info = @('Signal', [string][char]0xE946) }
     $ui.ToastIconBg.Background = Get-Brush $map[$Kind][0]; $ui.ToastIcon.Text = $map[$Kind][1]
-    $ui.ToastPill.BorderBrush = Get-Brush ('#40' + $map[$Kind][0].Substring(1))
+    $ui.ToastPill.BorderBrush = Get-Brush 'Linie'
     $a = New-Object System.Windows.Media.Animation.DoubleAnimationUsingKeyFrames
     foreach ($kf in @(@(0, 0), @(180, 1), @(2600, 1), @(3100, 0))) {
         [void]$a.KeyFrames.Add((New-Object System.Windows.Media.Animation.LinearDoubleKeyFrame($kf[1], [System.Windows.Media.Animation.KeyTime]::FromTimeSpan([TimeSpan]::FromMilliseconds($kf[0])))))
@@ -569,8 +582,8 @@ function Save-Settings {
         $c.MinimizeToTray = [bool]$ui.ChkTray.IsChecked; $c.BackupDrivers = [bool]$ui.ChkBackupDrivers.IsChecked
         $c.RunningApps = [string]$ui.CmbRunning.SelectedItem.Tag; $c.NvidiaDriverType = [string]$ui.CmbNvidia.SelectedItem.Tag
         $c.CleanupSchedule = [string]$ui.CmbCleanSched.SelectedItem.Tag
-        $acc = @($ui.AccentPanel.Children | Where-Object { $_.IsChecked }) | Select-Object -First 1
-        $c.Appearance.Accent = if ($acc) { [string]$acc.Tag } else { 'Blue' }
+        if (-not $c.Appearance.PSObject.Properties['Theme']) { $c.Appearance | Add-Member -NotePropertyName Theme -NotePropertyValue 'System' }
+        $c.Appearance.Theme = [string]$ui.CmbTheme.SelectedItem.Tag
         $c.Appearance.Scale = [int]$ui.CmbScale.SelectedItem.Tag; $c.Appearance.StartPage = [string]$ui.CmbStartPage.SelectedItem.Tag
         if ($devMode) { $script:config = $c; Set-Dirty $false; Show-AppToast (T 'set.saved'); Update-Tray; return $true }
         Save-Config -Config $c
@@ -639,7 +652,7 @@ function Set-RowGroup { param($Row)
 function Set-RowState { param($Row, [string]$State)
     $Row.State = $State
     $Row.StateText = if ($State) { T "state.$State" } else { '' }
-    $Row.StateBrush = if ($State -and $stateColors.ContainsKey($State)) { $stateColors[$State] } else { '#8A93A1' }
+    $Row.StateBrush = if ($State -and $stateColors.ContainsKey($State)) { $stateColors[$State] } else { 'Leise' }
 }
 
 function New-Row { param($Item, [bool]$IsUpdate)
@@ -697,7 +710,8 @@ function Import-Scan {
     Update-Counts
 }
 
-function Update-RowTexts { foreach ($r in $rows) { $r.SourceLabel = T ('source.' + $r.Source); $r.PriorityLabel = T "prio.$($r.Priority)"; $r.MajorLabel = T 'up.major'; Update-RowExclusion $r; if (-not $r.CanExclude) { Set-RowGroup $r }; if ($r.State) { Set-RowState $r $r.State } }; $view.Refresh() }
+function Update-ThemeViews { Restore-PageCaches; Show-History; Update-Recent; Update-RowTexts; Show-Summary }
+function Update-RowTexts { foreach ($r in $rows) { $r.SourceLabel = T ('source.' + $r.Source); $r.PriorityLabel = T "prio.$($r.Priority)"; $r.PriorityBrush = $prioColors[$r.Priority]; $r.MajorLabel = T 'up.major'; Update-RowExclusion $r; if (-not $r.CanExclude) { Set-RowGroup $r }; if ($r.State) { Set-RowState $r $r.State } }; $view.Refresh() }
 
 $view.SortDescriptions.Add((New-Object System.ComponentModel.SortDescription('GroupRank', 'Ascending')))
 $view.SortDescriptions.Add((New-Object System.ComponentModel.SortDescription('Name', 'Ascending')))
@@ -729,7 +743,7 @@ function Update-Counts {
     foreach ($p in 'Critical', 'Important', 'Normal', 'Optional') { $ui["TxtTile$p"].Text = [string]@($upd | Where-Object { $_.Priority -eq $p }).Count }
     $ui.Badge.Visibility = if ($upd.Count) { 'Visible' } else { 'Collapsed' }
     $ui.TxtBadge.Text = [string]$upd.Count
-    $ui.Badge.Background = Get-Brush $(if (@($upd | Where-Object { $_.Priority -eq 'Critical' }).Count) { '#FF453A' } else { '#3D7BFF' })
+    $ui.Badge.Background = Get-Brush $(if (@($upd | Where-Object { $_.Priority -eq 'Critical' }).Count) { 'Kritisch' } else { 'Signal' })
     $sel = @($rows | Where-Object { $_.Selected -and $_.Selectable })
     $ui.TxtSelected.Text = T 'up.selected' @($sel.Count)
     $ui.BtnInstallSelected.Content = T 'up.installSelected' @($sel.Count)
@@ -747,10 +761,10 @@ function Update-Counts {
 function Update-Empty {
     $visible = 0; foreach ($r in $view) { $visible++; break }
     $ui.EmptyPanel.Visibility = if ($visible) { 'Collapsed' } else { 'Visible' }
-    if ($script:running -and $script:runMode -eq 'scan') { $ui.TxtEmpty.Text = T 'up.scanning'; $ui.EmptyGlyph.Text = [string][char]0xE895; $ui.EmptyGlyph.Foreground = Get-Brush '#6FA8FF' }
-    elseif ($script:search) { $ui.TxtEmpty.Text = T 'up.noMatch' @($script:search); $ui.EmptyGlyph.Text = [string][char]0xE721; $ui.EmptyGlyph.Foreground = Get-Brush '#8A93A1' }
-    elseif (-not $script:scanAt) { $ui.TxtEmpty.Text = T 'up.notScanned'; $ui.EmptyGlyph.Text = [string][char]0xE895; $ui.EmptyGlyph.Foreground = Get-Brush '#8A93A1' }
-    else { $ui.TxtEmpty.Text = T 'up.allCurrent'; $ui.EmptyGlyph.Text = [string][char]0xE73E; $ui.EmptyGlyph.Foreground = Get-Brush '#30D158' }
+    if ($script:running -and $script:runMode -eq 'scan') { $ui.TxtEmpty.Text = T 'up.scanning'; $ui.EmptyGlyph.Text = [string][char]0xE895; $ui.EmptyGlyph.Foreground = Get-Brush 'Signal' }
+    elseif ($script:search) { $ui.TxtEmpty.Text = T 'up.noMatch' @($script:search); $ui.EmptyGlyph.Text = [string][char]0xE721; $ui.EmptyGlyph.Foreground = Get-Brush 'Leise' }
+    elseif (-not $script:scanAt) { $ui.TxtEmpty.Text = T 'up.notScanned'; $ui.EmptyGlyph.Text = [string][char]0xE895; $ui.EmptyGlyph.Foreground = Get-Brush 'Leise' }
+    else { $ui.TxtEmpty.Text = T 'up.allCurrent'; $ui.EmptyGlyph.Text = [string][char]0xE73E; $ui.EmptyGlyph.Foreground = Get-Brush 'Gut' }
 }
 
 # ------------------------------------------------------------------ overview
@@ -759,15 +773,15 @@ function Update-Hero {
     if ($script:running) {
         $ui.TxtState.Text = if ($script:runMode -eq 'scan') { T 'ov.scanning' } else { T 'ov.running' }
         $ui.TxtSub.Text = if ($script:runMode -eq 'scan') { T 'ov.scanningSub' } else { T 'ov.runningSub' }
-        $ui.StateCircle.Fill = Get-Brush '#3D7BFF'; $ui.StateGlyph.Text = [string][char]0xE895
+        $ui.StateCircle.Fill = Get-Brush 'Signal'; $ui.StateGlyph.Text = [string][char]0xE895
         $ui.Spinner.Visibility = 'Visible'; $spin.Begin($window, $true)
     } else {
         $spin.Stop($window); $ui.Spinner.Visibility = 'Collapsed'
         $n = @($rows | Where-Object { $_.IsUpdate -and -not $_.Excluded -and -not $_.IsCheck }).Count
         $crit = @($rows | Where-Object { $_.IsUpdate -and -not $_.Excluded -and -not $_.IsCheck -and $_.Priority -eq 'Critical' }).Count
-        if (-not $script:scanAt) { $ui.TxtState.Text = T 'ov.ready'; $col = '#8A93A1'; $ui.StateGlyph.Text = [string][char]0xE895 }
-        elseif ($n -eq 0) { $ui.TxtState.Text = T 'ov.allCurrent'; $col = '#30D158'; $ui.StateGlyph.Text = [string][char]0xE73E }
-        else { $ui.TxtState.Text = T 'ov.available' @($n); $col = if ($crit) { '#FF453A' } else { '#3D7BFF' }; $ui.StateGlyph.Text = [string][char]0xE896 }
+        if (-not $script:scanAt) { $ui.TxtState.Text = T 'ov.ready'; $col = 'Leise'; $ui.StateGlyph.Text = [string][char]0xE895 }
+        elseif ($n -eq 0) { $ui.TxtState.Text = T 'ov.allCurrent'; $col = 'Gut'; $ui.StateGlyph.Text = [string][char]0xE73E }
+        else { $ui.TxtState.Text = T 'ov.available' @($n); $col = if ($crit) { 'Kritisch' } else { 'Signal' }; $ui.StateGlyph.Text = [string][char]0xE896 }
         $ui.StateCircle.Fill = Get-Brush $col
         $ui.TxtSub.Text = if ($crit) { T 'ov.criticalHint' @($crit) } else { T 'ov.lastScanLine' @(Format-When $script:scanAt) }
     }
@@ -790,7 +804,7 @@ function Update-Recent {
     <# Last runs on the overview (newest first). #>
     $items = foreach ($f in @(Get-ReportFiles | Select-Object -First 4)) {
         try { $r = Get-Content $f.FullName -Raw -Encoding UTF8 | ConvertFrom-Json } catch { continue }
-        $col = if ($r.Counts.Failed -gt 0) { '#FF9F0A' } elseif ($r.DryRun) { '#8A93A1' } else { '#30D158' }
+        $col = if ($r.Counts.Failed -gt 0) { 'Achtung' } elseif ($r.DryRun) { 'Leise' } else { 'Gut' }
         $title = if ($r.DryRun) { T 'hist.check' } else { T 'ov.resultLine' @($r.Counts.Updated, $r.Counts.Failed) }
         [pscustomobject]@{ Title = $title; When = Format-When ((ConvertTo-DateSafe $r.EndedAt)); Color = $col }
     }
@@ -830,7 +844,7 @@ function Show-ReportGrid { param($Report)
         if ($i.RebootRequired) { $note = (T 'report.rebootTag') + $(if ($note) { ' - ' + $note } else { '' }) }
         [pscustomobject]@{
             Source = T ('source.' + $i.Source); Name = Resolve-Text $i.Name; From = $i.From; To = $i.To
-            StatusText = T ('status.' + $i.Status); StatusColor = $statusColors[[string]$i.Status]; Note = $note
+            StatusText = T ('status.' + $i.Status); StatusColor = (Get-TokenColor $statusColors[[string]$i.Status]); Note = $note
             StatusRank = $order[[string]$i.Status]
         }
     }
@@ -1210,7 +1224,7 @@ function Update-ModuleTiles {
     $crit = @($bad | Where-Object { $_.State -eq 'Critical' }).Count
     if ($secRows.Count) {
         $ui.TxtModSecurity.Text = if ($bad.Count) { T 'ov.mod.secIssues' @($bad.Count) } else { T 'ov.mod.secOk' }
-        $ui.DotModSecurity.Fill = Get-Brush $(if ($crit) { '#FF453A' } elseif ($bad.Count) { '#FF9F0A' } else { '#30D158' })
+        $ui.DotModSecurity.Fill = Get-Brush $(if ($crit) { 'Kritisch' } elseif ($bad.Count) { 'Achtung' } else { 'Gut' })
         $ui.SubModSecurity.Text = T 'ov.mod.secChecks' @($secRows.Count)
     } else { $ui.TxtModSecurity.Text = [string][char]0x2014; $ui.SubModSecurity.Text = T 'pg.loading' }
 }
@@ -1220,7 +1234,7 @@ $progRows = New-Object 'System.Collections.ObjectModel.ObservableCollection[Aler
 $progView = [System.Windows.Data.CollectionViewSource]::GetDefaultView($progRows)
 $ui.ProgramList.ItemsSource = $progRows
 $script:progSegment = 'All'; $script:progSearch = ''
-$sourceColors = @{ winget = '#3D7BFF'; msi = '#A78BFA'; exe = '#8A93A1'; store = '#34D399' }
+$sourceColors = @{ winget = 'Signal'; msi = 'Tinte2'; exe = 'Leise'; store = 'Tinte2' }
 $progView.Filter = [Predicate[object]]{
     param($r)
     if ($script:progSearch -and $r.Title.IndexOf($script:progSearch, [StringComparison]::OrdinalIgnoreCase) -lt 0 -and
@@ -1257,7 +1271,7 @@ function Show-Programs { param([object[]]$Apps)
         $r.SortValue = [double]$(if ($a.SizeMB) { $a.SizeMB } else { 0 })
         $r.Right = if ($a.SizeMB) { Format-Size ([double]$a.SizeMB * 1MB) } else { '' }
         $r.Key = [string]$a.InstallDate   # yyyyMMdd sorts as text
-        $r.Badge = T ('un.source.' + $a.Source); $r.BadgeBrush = $(if ($sourceColors.ContainsKey([string]$a.Source)) { $sourceColors[[string]$a.Source] } else { '#8A93A1' })
+        $r.Badge = T ('un.source.' + $a.Source); $r.BadgeBrush = $(if ($sourceColors.ContainsKey([string]$a.Source)) { $sourceColors[[string]$a.Source] } else { 'Leise' })
         $r.Locked = [bool]$a.Protected
         $r.Detail = if ($a.Protected) { T ('un.reason.' + $a.ProtectedReason) } else { '' }
         $r.ActionText = if ($a.Protected) { T 'pg.protected' } else { T 'pg.uninstall' }
@@ -1283,7 +1297,7 @@ function Import-Programs {
 function Start-AppUninstall { param($Row)
     $app = $Row.Data
     if (@($activities | Where-Object { $_.Page -eq 'Programs' }).Count) { Show-AppToast (T 'pg.oneAtATime') 'info'; return }
-    Start-Activity -Title (T 'act.uninstall' @($Row.Title)) -Glyph ([string][char]0xE74D) -Color '#059669' -Page 'Programs' -Row $Row -RowText 'Detail' `
+    Start-Activity -Title (T 'act.uninstall' @($Row.Title)) -Glyph ([string][char]0xE74D) -Color 'Signal' -Page 'Programs' -Row $Row -RowText 'Detail' `
         -Params @{ App = $app; Dev = $devMode } -Context $Row -Script {
         if (-not $p.Dev) { $p.Progress.Text = T 'prog.restorepoint'; [void](New-RestorePoint) }
         if ($p.Progress.Cancel) { return [pscustomobject]@{ Result = [pscustomobject]@{ Status = 'Cancelled'; Message = 'prog.cancelled' }; Leftovers = @() } }
@@ -1306,7 +1320,7 @@ function Start-AppUninstall { param($Row)
             'Cancelled' { $Row.Detail = ''; Show-AppToast (T 'prog.cancelled') 'info' }
             default {
                 $Row.Detail = Resolve-UninstallMessage $res.Result.Message
-                Show-Dialog -Title (T 'pg.failedTitle' @($Row.Title)) -Text $Row.Detail -Glyph ([string][char]0xE783) -Colors @('#FF6B6B', '#E0306E') -Buttons @(@{ Text = 'OK'; Kind = 'Secondary' })
+                Show-Dialog -Title (T 'pg.failedTitle' @($Row.Title)) -Text $Row.Detail -Glyph ([string][char]0xE783) -Tone 'Kritisch' -Buttons @(@{ Text = 'OK'; Kind = 'Secondary' })
             }
         }
     } | Out-Null
@@ -1328,12 +1342,12 @@ function Show-LeftoverDialog { param([string]$Name, [object[]]$Items)
         $why = if (-not $_.Safe) { '  -  ' + (T ('un.leftover.' + $_.Reason)) } else { '' }
         @{ Text = ('{0}: {1}{2}{3}' -f (T ('un.type.' + $_.Type)), $_.Path, $size, $why); Checked = [bool]$_.Safe; Enabled = [bool]$_.Safe; Tag = $_ }
     })
-    Show-Dialog -Title (T 'pg.leftTitle' @($Name)) -Text (T 'pg.leftText') -Glyph ([string][char]0xEA99) -Colors @('#A78BFA', '#6D28D9') -Extra @($list) -Buttons @(
+    Show-Dialog -Title (T 'pg.leftTitle' @($Name)) -Text (T 'pg.leftText') -Glyph ([string][char]0xEA99) -Tone 'Neutral' -Extra @($list) -Buttons @(
         @{ Text = T 'pg.leftRemove'; Kind = 'Primary'; Context = $list; Action = {
             param($list)
             $chosen = @($list.Content.Children | Where-Object { $_.IsChecked } | ForEach-Object { $_.Tag })
             if (-not $chosen.Count) { return }
-            Start-Activity -Title (T 'act.leftovers') -Glyph ([string][char]0xEA99) -Color '#6D28D9' -Page 'Programs' -Params @{ Items = $chosen; Dev = $devMode } `
+            Start-Activity -Title (T 'act.leftovers') -Glyph ([string][char]0xEA99) -Color 'Signal' -Page 'Programs' -Params @{ Items = $chosen; Dev = $devMode } `
                 -Script { @(Remove-AppLeftovers -Items $p.Items -DryRun:$p.Dev -Progress $p.Progress) } -OnDone {
                 param($out, $err)
                 if ($err) { Show-AppToast $err 'error' } else { Show-AppToast (T 'pg.leftDone' @(@($out | Where-Object { $_.Status -in 'Removed', 'WouldRemove' }).Count)) }
@@ -1355,7 +1369,7 @@ $startView.Filter = [Predicate[object]]{
     $cat = if ($r.Data -and $r.Data.PSObject.Properties.Name -contains 'Category') { [string]$r.Data.Category } else { 'Standard' }
     switch ($script:startSegment) { 'On' { return $cat -eq 'Advanced' } 'Off' { return -not $r.Selected } default { return $cat -ne 'Advanced' } }
 }
-$impactColors = @{ low = '#30D158'; medium = '#FF9F0A'; high = '#FF453A'; unknown = '#8A93A1' }
+$impactColors = @{ low = 'Gut'; medium = 'Achtung'; high = 'Kritisch'; unknown = 'Leise' }
 
 function Get-StartupLocationText { param([string]$Location)
     $key = switch -Regex ($Location) {
@@ -1366,7 +1380,7 @@ function Get-StartupLocationText { param([string]$Location)
 
 function Set-StartupRowState { param($Row)
     $Row.State = if ($Row.Selected) { T 'startup.enabled' } else { T 'startup.disabled' }
-    $Row.StateBrush = if ($Row.Selected) { '#30D158' } else { '#8A93A1' }
+    $Row.StateBrush = if ($Row.Selected) { 'Gut' } else { 'Leise' }
 }
 
 function Show-Startup { param([object[]]$Items)
@@ -1382,7 +1396,7 @@ function Show-Startup { param([object[]]$Items)
         $r.Detail = if ($it.Protected) { T ([string]$it.ProtectReason) } elseif (-not $it.Exists) { T 'startup.missing' } elseif ($risk -eq 'Medium') { $reason } else { '' }
         if ($it.PSObject.Properties.Name -contains 'AddedByUs' -and $it.AddedByUs) { $r.Detail = (T 'startup.addedByUs') + $(if ($r.Detail) { '  ' + [char]0xB7 + '  ' + $r.Detail } else { '' }) }
         $imp = if ($it.Impact) { [string]$it.Impact } else { 'unknown' }
-        $r.Badge = T ('startup.impact.' + $imp); $r.BadgeBrush = $(if ($impactColors.ContainsKey($imp)) { $impactColors[$imp] } else { '#8A93A1' })
+        $r.Badge = T ('startup.impact.' + $imp); $r.BadgeBrush = $(if ($impactColors.ContainsKey($imp)) { $impactColors[$imp] } else { 'Leise' })
         # protected items can only be (re-)enabled; system tasks are display-only
         $r.Locked = [bool]$it.Protected -and ([bool]$it.Enabled -or [string]$it.ProtectReason -eq 'startup.protect.systemTask')
         $r.Selected = [bool]$it.Enabled
@@ -1483,9 +1497,9 @@ function Show-Cleanup { param([object[]]$Categories)
         $r.Data = $cat; $r.Key = [string]$cat.Id
         $r.Title = T ('cl.' + $cat.Id); $r.Subtitle = T ('cl.' + $cat.Id + '.desc')
         $r.SortValue = [double]$cat.SizeBytes; $r.Right = Format-Size ([double]$cat.SizeBytes)
-        $r.Badge = T ('cl.risk.' + $cat.Risk); $r.BadgeBrush = $(if ($cat.Risk -eq 'None') { '#30D158' } else { '#FF9F0A' })
+        $r.Badge = T ('cl.risk.' + $cat.Risk); $r.BadgeBrush = $(if ($cat.Risk -eq 'None') { 'Gut' } else { 'Achtung' })
         $r.Locked = -not [bool]$cat.Available
-        $r.State = if (-not $cat.Available -and $cat.Note) { T ('cl.note.' + $cat.Note) } else { '' }; $r.StateBrush = '#8A93A1'
+        $r.State = if (-not $cat.Available -and $cat.Note) { T ('cl.note.' + $cat.Note) } else { '' }; $r.StateBrush = 'Leise'
         $r.Selected = if ($previous.ContainsKey($r.Key)) { $previous[$r.Key] } else { [bool]$cat.Default -and [bool]$cat.Available }
         if ($r.Locked) { $r.Selected = $false }
         $cleanRows.Add($r)
@@ -1510,9 +1524,9 @@ function Start-Cleanup {
     if (-not $ids.Count -or ($script:cleanAct -and $activities.Contains($script:cleanAct))) { return }
     $go = {
         param($ids)
-        foreach ($r in $cleanRows) { if ($ids -contains $r.Key) { $r.State = T 'cl.working'; $r.StateBrush = '#6FA8FF' } }
+        foreach ($r in $cleanRows) { if ($ids -contains $r.Key) { $r.State = T 'cl.working'; $r.StateBrush = 'Signal' } }
         $ui.BtnCleanupRun.IsEnabled = $false; $ui.BtnCleanupScan.IsEnabled = $false
-        $script:cleanAct = Start-Activity -Title (T 'act.cleanup') -Glyph ([string][char]0xEA99) -Color '#6D28D9' -Page 'Cleanup' `
+        $script:cleanAct = Start-Activity -Title (T 'act.cleanup') -Glyph ([string][char]0xEA99) -Color 'Signal' -Page 'Cleanup' `
             -Params @{ Ids = $ids; Dev = $devMode } -Script { @(Invoke-Cleanup -Ids $p.Ids -DryRun:$p.Dev -Progress $p.Progress) } -OnDone {
             param($out, $err)
             $ui.BtnCleanupScan.IsEnabled = $true
@@ -1522,7 +1536,7 @@ function Start-Cleanup {
                 $freed += [double]$res.FreedBytes
                 if ($res.Status -eq 'Cancelled') { $cancelled = $true }
                 $row = @($cleanRows | Where-Object { $_.Key -eq $res.Id }) | Select-Object -First 1
-                if ($row) { $row.State = (T ('cl.status.' + $res.Status)) + $(if ($res.FreedBytes -gt 0) { ' ' + [char]0xB7 + ' ' + (Format-Size ([double]$res.FreedBytes)) } else { '' }); $row.StateBrush = $(if ($res.Status -eq 'Failed') { '#FF6B61' } elseif ($res.Status -eq 'Cancelled') { '#8A93A1' } else { '#30D158' }) }
+                if ($row) { $row.State = (T ('cl.status.' + $res.Status)) + $(if ($res.FreedBytes -gt 0) { ' ' + [char]0xB7 + ' ' + (Format-Size ([double]$res.FreedBytes)) } else { '' }); $row.StateBrush = $(if ($res.Status -eq 'Failed') { 'Kritisch' } elseif ($res.Status -eq 'Cancelled') { 'Leise' } else { 'Gut' }) }
             }
             Show-AppToast $(if ($cancelled) { T 'cl.cancelled' @(Format-Size $freed) } else { T 'cl.done' @(Format-Size $freed) }) $(if ($cancelled) { 'info' } else { 'ok' })
             Import-Cleanup
@@ -1533,7 +1547,7 @@ function Start-Cleanup {
     if ($ids -contains 'recyclebin' -or $lowRisk.Count) {
         $txt = @(); if ($ids -contains 'recyclebin') { $txt += T 'cl.confirmBin' }
         if ($lowRisk.Count) { $txt += T 'cl.confirmLow' @(($lowRisk -join ', ')) }
-        Show-Dialog -Title (T 'cl.confirmTitle2') -Text ($txt -join "`n`n") -Glyph ([string][char]0xE74D) -Colors @('#A78BFA', '#6D28D9') -Buttons @(
+        Show-Dialog -Title (T 'cl.confirmTitle2') -Text ($txt -join "`n`n") -Glyph ([string][char]0xE74D) -Tone 'Neutral' -Buttons @(
             @{ Text = T 'cl.confirmGo'; Kind = 'Primary'; Action = $go; Context = $ids }, @{ Text = T 'dlg.later'; Kind = 'Ghost' })
     } else { & $go $ids }
 }
@@ -1543,9 +1557,9 @@ $secRows = New-Object 'System.Collections.ObjectModel.ObservableCollection[Aleri
 $scanRows = New-Object 'System.Collections.ObjectModel.ObservableCollection[Alerion.ListRow]'
 $ui.SecStatusList.ItemsSource = $secRows; $ui.ScanList.ItemsSource = $scanRows
 $script:scanAct = $null
-$secStateColors = @{ Ok = '#30D158'; Warning = '#FF9F0A'; Critical = '#FF453A'; Unknown = '#6B7380' }
+$secStateColors = @{ Ok = 'Gut'; Warning = 'Achtung'; Critical = 'Kritisch'; Unknown = 'Leise' }
 foreach ($s in @(@('Quick', [string][char]0xE721), @('Full', [string][char]0xEA18), @('Mrt', [string][char]0xE7BA), @('MrtFull', [string][char]0xE9F9), @('Integrity', [string][char]0xE90F))) {
-    $r = New-Object Alerion.ListRow; $r.Key = $s[0]; $r.Glyph = $s[1]; $r.GlyphBrush = '#6FA8FF'; $scanRows.Add($r)
+    $r = New-Object Alerion.ListRow; $r.Key = $s[0]; $r.Glyph = $s[1]; $r.GlyphBrush = 'Signal'; $scanRows.Add($r)
 }
 
 function Set-ScanTexts {
@@ -1606,20 +1620,20 @@ function Start-Scan { param($Row)
     $run = {
         param($Row)
         foreach ($r in $scanRows) { if ($r -ne $Row) { $r.Locked = $true } }
-        $Row.State = T 'sec.scan.running'; $Row.StateBrush = '#6FA8FF'
-        $script:scanAct = Start-Activity -Title $Row.Title -Glyph $Row.Glyph -Color '#DC2626' -Page 'Security' -Row $Row -RowText 'State' `
+        $Row.State = T 'sec.scan.running'; $Row.StateBrush = 'Signal'
+        $script:scanAct = Start-Activity -Title $Row.Title -Glyph $Row.Glyph -Color 'Kritisch' -Page 'Security' -Row $Row -RowText 'State' `
             -Params @{ Type = $Row.Key; Dev = $devMode } -Context $Row -Script { Start-SecurityScan -Type $p.Type -DryRun:$p.Dev -Progress $p.Progress } -OnDone {
             param($out, $err, $Row)
             $script:scanAct = $null
             foreach ($r in $scanRows) { $r.Locked = $false }
             Set-ScanTexts
-            if ($err -or -not $out) { $Row.State = $err; $Row.StateBrush = '#FF6B61'; return }
+            if ($err -or -not $out) { $Row.State = $err; $Row.StateBrush = 'Kritisch'; return }
             $res = @($out)[0]
             $Row.State = (T ('sec.result.' + $res.Status)) + $(if ($res.DurationSec) { ' ' + [char]0xB7 + ' ' + (T 'sec.result.duration' @(('{0} min' -f [int][Math]::Ceiling($res.DurationSec / 60)))) } else { '' })
-            $Row.StateBrush = switch ($res.Status) { 'Clean' { '#30D158' } 'ThreatsRemoved' { '#FF9F0A' } 'ThreatsFound' { '#FF453A' } 'Failed' { '#FF453A' } default { '#8A93A1' } }
+            $Row.StateBrush = switch ($res.Status) { 'Clean' { 'Gut' } 'ThreatsRemoved' { 'Achtung' } 'ThreatsFound' { 'Kritisch' } 'Failed' { 'Kritisch' } default { 'Leise' } }
             $msg = Resolve-ScanMessage ([string]$res.Message)
             if (@($res.Threats).Count -or $res.Status -in 'ThreatsFound', 'Failed') {
-                Show-Dialog -Title (T ('sec.result.' + $res.Status)) -Text ((@($res.Threats) -join "`n") + $(if ($msg) { "`n" + $msg } else { '' })) -Glyph ([string][char]0xEA18) -Colors @('#F87171', '#DC2626') -Buttons @(@{ Text = 'OK'; Kind = 'Secondary' })
+                Show-Dialog -Title (T ('sec.result.' + $res.Status)) -Text ((@($res.Threats) -join "`n") + $(if ($msg) { "`n" + $msg } else { '' })) -Glyph ([string][char]0xEA18) -Tone 'Kritisch' -Buttons @(@{ Text = 'OK'; Kind = 'Secondary' })
             } else { Show-AppToast $Row.State $(if ($res.Status -eq 'Cancelled') { 'info' } else { 'ok' }) }
             Import-Security
         }
@@ -1627,7 +1641,7 @@ function Start-Scan { param($Row)
         Set-ScanTexts
     }
     if ($Row.Key -in 'Full', 'MrtFull', 'Integrity') {
-        Show-Dialog -Title $Row.Title -Text $Row.Subtitle -Glyph $Row.Glyph -Colors @('#F87171', '#DC2626') -Buttons @(
+        Show-Dialog -Title $Row.Title -Text $Row.Subtitle -Glyph $Row.Glyph -Tone 'Kritisch' -Buttons @(
             @{ Text = T 'sec.scan.start'; Kind = 'Primary'; Action = $run; Context = $Row }, @{ Text = T 'dlg.later'; Kind = 'Ghost' })
     } else { & $run $Row }
 }
@@ -1638,7 +1652,7 @@ function Start-Reinstall { param($Row)
         @{ Text = T 'up.reinstall'; Kind = 'Primary'; Context = $Row; Action = {
             param($Row)
             $Row.ActionText = ''; Set-RowState $Row 'Running'
-            Start-Activity -Title (T 'act.reinstall' @($Row.Name)) -Glyph ([string][char]0xE777) -Color '#2F6BFF' -Page 'Updates' -Context $Row `
+            Start-Activity -Title (T 'act.reinstall' @($Row.Name)) -Glyph ([string][char]0xE777) -Color 'Signal' -Page 'Updates' -Context $Row `
                 -Params @{ Id = $Row.Id; Name = $Row.Name; From = $Row.From; Dev = $devMode } -Script {
                 $p.Progress.Text = T 'act.reinstallRunning'
                 Invoke-WingetReinstall -Id $p.Id -Name $p.Name -From $p.From -DryRun:$p.Dev
@@ -1720,7 +1734,7 @@ function Confirm-RunningApps {
         $open = @($out | Where-Object { $_ })
         if (-not $open.Count) { Start-Install -Selected $Selected -Checked; return }
         $text = (T 'up.openAppsText') + "`n`n" + (($open | ForEach-Object { [string][char]0x2022 + '  ' + $_.Name + '  (' + $_.Procs + ')' }) -join "`n")
-        Show-Dialog -Modal -Title (T 'up.openAppsTitle' @($open.Count)) -Text $text -Glyph ([string][char]0xE7BA) -Colors @('#FFB020', '#FF6A3D') -Buttons @(
+        Show-Dialog -Modal -Title (T 'up.openAppsTitle' @($open.Count)) -Text $text -Glyph ([string][char]0xE7BA) -Tone 'Achtung' -Buttons @(
             @{ Text = T 'up.openAppsClose'; Kind = 'Primary'; Context = @{ Selected = $Selected; Names = @($open | ForEach-Object { $_.Name }) }; Action = {
                 param($ctx)
                 Show-AppToast (T 'up.closingApps') 'info'
@@ -1785,7 +1799,7 @@ function Show-ProgramMenu { param($Row)
     $a = $Row.Data
     Show-Menu $ui.ProgramList @(
         @{ Text = T 'pg.uninstall'; Enabled = (-not $Row.Locked -and -not $Row.Busy); Context = $Row; Action = { param($r)
-            Show-Dialog -Title (T 'pg.confirmTitle' @($r.Title)) -Text (T 'pg.confirmText') -Glyph ([string][char]0xE74D) -Colors @('#FF6B6B', '#E0306E') -Buttons @(
+            Show-Dialog -Title (T 'pg.confirmTitle' @($r.Title)) -Text (T 'pg.confirmText') -Glyph ([string][char]0xE74D) -Tone 'Kritisch' -Buttons @(
                 @{ Text = T 'pg.uninstall'; Kind = 'Danger'; Context = $r; Action = { param($x) Start-AppUninstall $x } }, @{ Text = T 'dlg.later'; Kind = 'Ghost' }) } },
         @{ Text = T 'menu.openFolder'; Enabled = [bool]$a.InstallLocation; Context = [string]$a.InstallLocation; Action = { param($p) Open-InExplorer $p } },
         '-',
@@ -1902,7 +1916,7 @@ $ui.StartupList.AddHandler([System.Windows.Controls.Primitives.ButtonBase]::Clic
     # the row decides (it flips only when Windows accepted the change); UpdateTarget keeps the binding alive
     $be = $b.GetBindingExpression([System.Windows.Controls.Primitives.ToggleButton]::IsCheckedProperty); if ($be) { $be.UpdateTarget() }
     if (-not $want) {
-        Show-Dialog -Title (T 'startup.disable') -Text (T 'startup.confirm.disable' @($row.Title)) -Glyph ([string][char]0xE7E8) -Colors @('#38BDF8', '#0369A1') -Buttons @(
+        Show-Dialog -Title (T 'startup.disable') -Text (T 'startup.confirm.disable' @($row.Title)) -Glyph ([string][char]0xE7E8) -Tone 'Neutral' -Buttons @(
             @{ Text = T 'startup.disable'; Kind = 'Primary'; Context = $row; Action = { param($r) Set-StartupRow $r $false } }, @{ Text = T 'dlg.later'; Kind = 'Ghost' })
     } else { Set-StartupRow $row $true }
 })
@@ -1952,7 +1966,7 @@ $ui.ProgramList.AddHandler([System.Windows.Controls.Primitives.ButtonBase]::Clic
     if ($b.Name -ne 'ProgAction') { return }
     $row = $b.DataContext
     if ($row.Locked -or $row.Busy) { return }
-    Show-Dialog -Title (T 'pg.confirmTitle' @($row.Title)) -Text (T 'pg.confirmText') -Glyph ([string][char]0xE74D) -Colors @('#FF6B6B', '#E0306E') -Buttons @(
+    Show-Dialog -Title (T 'pg.confirmTitle' @($row.Title)) -Text (T 'pg.confirmText') -Glyph ([string][char]0xE74D) -Tone 'Kritisch' -Buttons @(
         @{ Text = T 'pg.uninstall'; Kind = 'Danger'; Context = $row; Action = { param($r) Start-AppUninstall $r } }, @{ Text = T 'dlg.later'; Kind = 'Ghost' })
 })
 $ui.BtnCleanupScan.Add_Click({ Import-Cleanup })
@@ -2032,8 +2046,9 @@ $ui.BtnLogs.Add_Click({ Start-Process explorer.exe -ArgumentList "`"$($paths.Log
 $ui.BtnHtml.Add_Click({ $r = $script:shownReport; if ($r -and (Test-Path $r.HtmlPath)) { Start-Process $r.HtmlPath } })
 
 # settings: changes are collected and saved with the Save button / when leaving the page / on close
-$ui.CmbScale.Add_SelectionChanged({ if (-not $script:loading -and $ui.CmbScale.SelectedItem) { $acc = @($ui.AccentPanel.Children | Where-Object { $_.IsChecked }) | Select-Object -First 1; Set-Appearance $(if ($acc) { [string]$acc.Tag } else { 'Blue' }) ([int]$ui.CmbScale.SelectedItem.Tag) } })
-foreach ($c in 'CmbSchedule', 'CmbDay', 'CmbDom', 'CmbReboot', 'CmbLang', 'CmbCheck', 'CmbRunning', 'CmbNvidia', 'CmbCleanSched', 'CmbScale', 'CmbStartPage') { $ui[$c].Add_SelectionChanged({ Register-Change }) }
+$ui.CmbScale.Add_SelectionChanged({ if (-not $script:loading -and $ui.CmbScale.SelectedItem) { Set-Appearance ([int]$ui.CmbScale.SelectedItem.Tag) } })
+$ui.CmbTheme.Add_SelectionChanged({ if (-not $script:loading -and $ui.CmbTheme.SelectedItem) { Set-Theme ([string]$ui.CmbTheme.SelectedItem.Tag); Update-ThemeViews } })
+foreach ($c in 'CmbSchedule', 'CmbDay', 'CmbDom', 'CmbReboot', 'CmbLang', 'CmbCheck', 'CmbRunning', 'CmbNvidia', 'CmbCleanSched', 'CmbScale', 'CmbStartPage', 'CmbTheme') { $ui[$c].Add_SelectionChanged({ Register-Change }) }
 foreach ($c in 'ChkWake', 'ChkParallel', 'ChkRestore', 'ChkSelf', 'ChkAutostart', 'ChkTray', 'ChkBackupDrivers', 'ChkPrioCritical', 'ChkPrioImportant', 'ChkPrioNormal', 'ChkPrioOptional') { $ui[$c].Add_Click({ Register-Change }) }
 foreach ($c in 'RbActInstall', 'RbActNotify', 'RbVisible', 'RbSilent') { $ui[$c].Add_Checked({ Register-Change }) }
 foreach ($c in 'TxtTime', 'TxtRepo', 'TxtRebootTime') { $ui[$c].Add_TextChanged({ Register-Change }) }
@@ -2076,7 +2091,7 @@ $window.Add_Closing({
     # running module work (uninstall, cleanup, scan) would be cut off - ask first
     if ($activities.Count -and -not $script:exiting -and -not $devMode) {
         $e.Cancel = $true
-        Show-Dialog -Title (T 'dlg.closeBusyTitle' @($activities.Count)) -Text (T 'dlg.closeBusyText') -Glyph ([string][char]0xE7BA) -Colors @('#FFB020', '#FF6A3D') -Buttons @(
+        Show-Dialog -Title (T 'dlg.closeBusyTitle' @($activities.Count)) -Text (T 'dlg.closeBusyText') -Glyph ([string][char]0xE7BA) -Tone 'Achtung' -Buttons @(
             @{ Text = T 'dlg.closeBusyWait'; Kind = 'Primary' },
             @{ Text = T 'dlg.closeBusyQuit'; Kind = 'Danger'; Action = { $script:exiting = $true; $window.Close() } })
         return
@@ -2254,7 +2269,7 @@ function Show-WhatsNew {
         }
     }
     $text = if ($lines.Count) { (@($lines | Select-Object -First 8) -join "`n") } else { T 'dlg.whatsNewNone' }
-    Show-Dialog -Title (T 'dlg.whatsNewTitle' @($version)) -Text $text -Glyph ([string][char]0xE789) -Colors @('#30D158', '#22A06B') -Buttons @(@{ Text = T 'dlg.whatsNewOk'; Kind = 'Primary' })
+    Show-Dialog -Title (T 'dlg.whatsNewTitle' @($version)) -Text $text -Glyph ([string][char]0xE789) -Tone 'Gut' -Buttons @(@{ Text = T 'dlg.whatsNewOk'; Kind = 'Primary' })
 }
 
 # overview first, then the module pages from the bottom of the sidebar upwards
